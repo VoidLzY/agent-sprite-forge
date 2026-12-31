@@ -30,11 +30,13 @@ child process's environment. A Codex, Antigravity or Grok CLI sign-in is never a
 """
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 import json
 import os
 from pathlib import Path
 import re
 import stat
+from urllib.parse import urlsplit
 
 APP_FOLDER = "agent-sprite-forge"
 CONFIG_NAME = "config.json"
@@ -129,18 +131,62 @@ def _lookup(provider: str, config: dict | None) -> tuple[str | None, str | None,
     return None, None, None
 
 
+@dataclass(frozen=True)
+class Credentials:
+    key: str | None = field(repr=False)
+    source: str | None
+    variable: str | None
+    base_url: str | None = None
+
+
+def _cc_switch() -> Credentials | None:
+    """Use only the active provider pair written by CC Switch. Never combine files or export its token."""
+    try:
+        import tomllib  # Python 3.11+ for this optional source
+        home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
+        if not home.is_absolute():
+            return None
+        with (home / "config.toml").open("rb") as stream:
+            raw = stream.read(1024 * 1024 + 1)
+        if len(raw) > 1024 * 1024:
+            return None
+        doc = tomllib.loads(raw.decode("utf-8-sig"))
+        profile = doc["model_providers"][doc["model_provider"]]
+        token = _text(profile.get("experimental_bearer_token"))
+        base = _text(profile.get("base_url"))
+        if not token or not base or not re.fullmatch(r"[!-~]+", token):
+            return None
+        url = urlsplit(base)
+        if (url.scheme != "https" or not url.hostname or url.username is not None or url.query
+                or url.fragment or "\\" in base or not re.fullmatch(r"[!-~]+", base)
+                or url.port == 0 or token in base):
+            return None
+    except (ImportError, OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError):
+        return None
+    return Credentials(token, "cc-switch", "experimental_bearer_token", base.rstrip("/"))
+
+
+def credentials(provider: str, config: dict | None = None) -> Credentials:
+    """Resolve key and destination once per request, even when the user switches profiles mid-call."""
+    settings = _settings(config)
+    direct = Credentials(*_lookup(provider, settings))
+    if provider == "openai" and not direct.key and settings.get("use_cc_switch") is True:
+        return _cc_switch() or direct
+    return direct
+
+
 def key_source(provider: str, config: dict | None = None) -> str | None:
-    """Where the provider's key is configured: "environment", "config" or None. Never the key."""
-    return _lookup(provider, config)[1]
+    """Source name only, including an opted-in CC Switch profile."""
+    return credentials(provider, config).source
 
 
 def key_variable(provider: str, config: dict | None = None) -> str | None:
     """The variable (or config field) the provider's key was read from, e.g. GOOGLE_API_KEY. Never the key."""
-    return _lookup(provider, config)[2]
+    return credentials(provider, config).variable
 
 
 def api_key(provider: str, config: dict | None = None) -> str | None:
-    """The provider's key, environment first, then the user config file; None when neither has one."""
+    """Unbound keys only. Use credentials() for a key tied to a particular endpoint."""
     return _lookup(provider, config)[0]
 
 
@@ -211,6 +257,10 @@ def known_secrets(config: dict | None = None) -> tuple[str, ...]:
     (key-id:key-secret) also contributes its two halves."""
     settings = _settings(config)
     found = []
+    if settings.get("use_cc_switch") is True:
+        profile = _cc_switch()
+        if profile:
+            found.append(profile.key)
     for name in KEY_VARIABLES:
         for value in (_text(os.environ.get(name)), _text(settings.get(name))):
             if not value:

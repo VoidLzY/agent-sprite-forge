@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Report which Agent Sprite Forge routes are usable on this machine.
 
-Stdlib only and read-only: it reads no CLI sign-in or other credential file,
-sends no request and generates nothing. It reads the Forge user config file
+Stdlib only and read-only: it sends no request and generates nothing.
+It reads the Forge user config and, if opted in, CC Switch's active Codex profile
 (media_config.py) only to say whether an API key is configured: yes or no,
 never the key. It may run a local --version of ffmpeg and of the media CLIs it
 finds (skip with --no-exec). Run it once per session from the project root and
@@ -819,7 +819,7 @@ def ledger_check(project: Path) -> Check | None:
 
 
 def api_key_state() -> tuple[dict, dict, Check, dict]:
-    """({provider: "environment" | "config" | None}, {model slot: model}, the media.config check,
+    """({provider: "environment" | "config" | "cc-switch" | None}, {model slot: model}, the media.config check,
     {"variables": {provider: the variable the key came from}, "preference": {kind: [names]}}).
     Keys stay in this process: only where a key is configured leaves it, never the key."""
     try:
@@ -829,8 +829,9 @@ def api_key_state() -> tuple[dict, dict, Check, dict]:
         import media_config  # noqa: PLC0415  (sibling in this skill; a damaged install still gets a report)
         path = media_config.config_path()
         settings, problem = media_config.load_config(path)
-        sources = {provider: media_config.key_source(provider, settings) for provider in media_config.PROVIDERS}
-        variables = {provider: media_config.key_variable(provider, settings) for provider in media_config.PROVIDERS}
+        resolved = {p: media_config.credentials(p, settings) for p in media_config.PROVIDERS}
+        sources = {p: cred.source for p, cred in resolved.items()}
+        variables = {p: cred.variable for p, cred in resolved.items()}
         models = {slot: media_config.model_for(slot, settings) for slot in media_config.MODEL_DEFAULTS}
         try:  # the Antigravity (local CLI) agent's model: FORGE_AGY_MODEL or models.antigravity-cli
             models["antigravity-cli"], agy_problem = media_config.agy_model(settings)[0], None
@@ -858,6 +859,10 @@ def api_key_state() -> tuple[dict, dict, Check, dict]:
                       "from the environment)")
     elif loose:
         check = Check("media.config", "WARN", f"{where} can be read by other users", f"chmod 600 {where}")
+    elif settings.get("use_cc_switch") is True and not sources.get("openai"):
+        check = Check("media.config", "WARN", "CC Switch enabled but no usable Codex provider pair found",
+                      "use Python 3.11+ and check the active Codex provider's HTTPS base_url and "
+                      "experimental_bearer_token in config.toml")
     elif extra["problems"]:
         check = Check("media.config", "WARN", f"{where}: " + "; ".join(extra["problems"]),
                       "use provider names (openai, gemini, xai, byteplus, fal) or local routes (codex-cli, "
@@ -1102,8 +1107,9 @@ def diagnose(*, host_tools: str | None = None, project_dir: str | os.PathLike = 
         providers[provider] = {"label": API_LABEL[provider], "configured": source is not None,
                                "keyEnv": list(API_PROVIDERS[provider]), "source": source,
                                "variable": used if source else None, "kinds": list(API_KINDS[provider])}
+        origin = {"environment": "environment", "cc-switch": "CC Switch / Codex"}.get(source, "user config file")
         checks.append(Check(f"media.api.{provider}", "UNKNOWN", f"{used} is configured ("
-                            f"{'environment' if source == 'environment' else 'user config file'}; the value is never "
+                            f"{origin}; the value is never "
                             "shown); credit and model access are proven by the first call") if source else
                       Check(f"media.api.{provider}", "MISSING", f"{variable} is not configured",
                             f"optional: set {variable} in the environment or in the user config file to make the "

@@ -407,9 +407,14 @@ def checked_base_url(url):
     return url.rstrip("/")
 
 
-def api_base(args):
+def api_base(args, credentials):
     """The provider's default base URL, or an explicitly allowed https --base-url."""
     custom = getattr(args, "base_url", None)
+    if credentials.base_url:
+        if custom:
+            raise MediaError("Cannot override the CC Switch endpoint with --base-url",
+                             code="invalid_input", sent=False)
+        return checked_base_url(credentials.base_url)
     if not custom:
         return API[args.provider]
     if not getattr(args, "allow_custom_base_url", False):
@@ -425,8 +430,8 @@ def upload_target(url):
     return {"host": parsed.hostname, "sha256": digest(url.encode("utf-8"))}
 
 
-def prepare(args):
-    """Validate without keys, output writes, or network; return (plan, body, content type, prompt).
+def prepare(args, *, credentials=None):
+    """Validate without output writes or network; return (plan, body, content type, prompt).
 
     The provider's adapter (media_providers.py) gates the request against the model's capability
     record and builds it. body is bytes, or a DeferredBody whose inputs are uploaded first (fal.ai)."""
@@ -443,7 +448,8 @@ def prepare(args):
         prices = media_ledger.load_prices(args.prices)
     except media_ledger.LedgerError as exc:
         raise MediaError(str(exc), code="invalid_input", sent=False) from None
-    base = api_base(args)
+    credentials = credentials or media_config.credentials(args.provider)
+    base = api_base(args, credentials)
     refs = [inspect_image(p) for p in args.reference]
     video = args.command == "video"
     last = inspect_image(args.last_frame) if video and args.last_frame else None
@@ -482,6 +488,8 @@ def prepare(args):
                                 "docs": record.get("docs") or adapter.record["docs"][:2],
                                 "async": adapter.is_async(args.command, args.model)}})
     plan.update(built.extra)
+    if credentials.base_url:
+        plan.update(keySource=credentials.source, keyEnv=credentials.variable)
     if upload:
         plan["uploadUrl"] = upload
     if notes:
@@ -938,11 +946,12 @@ def dry_run_report(plan, args, ledger):
 
 def execute(args, transport=None):
     transport = transport or Transport()
-    plan, body, content_type, prompt = prepare(args)
+    credentials = media_config.credentials(args.provider)
+    plan, body, content_type, prompt = prepare(args, credentials=credentials)
     ledger = media_ledger.Ledger(args.project_dir)
     if not args.execute:
         return dry_run_report(plan, args, ledger)
-    key = media_config.api_key(args.provider) or ""
+    key = credentials.key or ""
     if not key:
         raise MediaError(f"Missing {KEY[args.provider]} (environment or the user config file); no request sent",
                          code="no_key", sent=False)

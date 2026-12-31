@@ -157,6 +157,18 @@ child process, and a Codex, Antigravity or Grok CLI sign-in is never used as an 
 back to another provider's key. `forge_doctor.py` reports each provider as configured yes or no
 (`apiKeys`, `providers`), never a key, and shows the resolved order (`routeOrder`).
 
+### CC Switch for OpenAI-compatible images
+
+Set `"use_cc_switch": true` in the Forge user config to enable this optional source on Python 3.11+.
+If neither the environment nor the Forge config supplies `OPENAI_API_KEY`, each request reads the
+active `model_provider` in `$CODEX_HOME/config.toml` (default `~/.codex/config.toml`). Its provider
+table must contain both an HTTPS `base_url` and `experimental_bearer_token`. The token is bound to
+that URL. Forge rejects `--base-url` overrides and never reads the CC Switch database or Codex
+login file for requests. The selected provider must support `/images/generations` and, for references,
+`/images/edits`. Set `models.openai-image` to an image model supported there if needed.
+The provider may bill for each call. Forge estimates use standard list prices. Check the source
+with `route_media.py resolve --kind image` or `forge_doctor.py`. Remove the flag to disable it.
+
 ## What each provider supports
 
 | Provider | Images | Video | Pins the last frame | Notes |

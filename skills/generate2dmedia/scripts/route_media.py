@@ -115,6 +115,7 @@ class Candidate:
     transparent: bool = False
     duration: int | None = None
     notes: list = field(default_factory=list)
+    via_cc_switch: bool = False
 
     @property
     def family(self) -> str:
@@ -131,7 +132,8 @@ class Candidate:
     @property
     def label(self) -> str:
         if self.family == "api":
-            return f"{media_providers.adapter(self.target).label} ({self.model})"
+            via = " via CC Switch" if self.via_cc_switch else ""
+            return f"{media_providers.adapter(self.target).label}{via} ({self.model})"
         return forge_doctor.ROUTE_LABEL[self.target]
 
 
@@ -344,7 +346,12 @@ def resolve(kind: str, route: str = "auto", *, references: int | None = None, re
     for name in order:
         family, target = name.split(":", 1)
         if family == "api":
-            if not media_config.api_key(target, settings):
+            source = media_config.key_source(target, settings)
+            if not source and target == "openai" and settings.get("use_cc_switch") is True:
+                skipped.append(f"{name}: CC Switch needs Python 3.11+ and an active Codex provider with "
+                               "HTTPS base_url and experimental_bearer_token")
+                continue
+            if not source:
                 skipped.append(f"{name}: no {media_config.PROVIDERS[target]} in the environment or the user config file")
                 continue
             explicit = route == target or bool(fal_model)
@@ -357,7 +364,7 @@ def resolve(kind: str, route: str = "auto", *, references: int | None = None, re
                     continue
             else:
                 model, quality = media_providers.default_model(target, kind, wanted.tier, settings)
-            candidate = Candidate(name, model=model, quality=quality)
+            candidate = Candidate(name, model=model, quality=quality, via_cc_switch=source == "cc-switch")
             reason = fit_api(kind, candidate, wanted, explicit or bool(wanted.model))
         else:
             if wanted.model or fal_model:

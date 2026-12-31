@@ -212,6 +212,64 @@ def test_resolve_follows_the_owner_order(env, capsys, monkeypatch):
         assert OPENAI_KEY not in text and XAI_KEY not in text
 
 
+def write_codex(base, token):
+    path = Path(os.environ["CODEX_HOME"]) / "config.toml"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(f'model_provider = "active"\n[model_providers.active]\nbase_url = "{base}"\n'
+                    f'experimental_bearer_token = "{token}"\n', encoding="utf-8-sig")
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="tomllib")
+def test_cc_switch_image_and_edit_follow_active_pair(env, capsys):
+    write_codex("https://one.example/api/v1/", OPENAI_KEY)
+    assert media_config.key_source("openai") is None
+    configure(use_cc_switch=True)
+    assert media_config.key_source("openai") == "cc-switch"
+    assert media_config.api_key("openai") is None  # no unbound credential
+    assert OPENAI_KEY in media_config.known_secrets()
+    assert OPENAI_KEY not in repr(media_config.credentials("openai"))
+    transport = Fake([b64_image(), b64_image()])
+    for index, (base, key, path, extra) in enumerate([
+            ("https://one.example/api/v1", OPENAI_KEY, "generations", []),
+            ("https://two.example/v1", "second-key-0123456789", "edits", ["--reference", "first.png"])]):
+        write_codex(base + "/", key)
+        out = f"out/{index}"
+        code, result, err = run(capsys, "image", "--prompt-file", "prompt.txt", "--out-dir", out,
+                                *extra, transport=transport)
+        assert code == 0 and result["route"] == "api:openai", err
+        call = transport.calls[index]
+        assert (call.url, call.key) == (base + "/images/" + path, key)
+        assert key not in json.dumps(result) + err
+        assert all(key.encode() not in f.read_bytes() for f in env.project.rglob("*") if f.is_file())
+
+
+@pytest.mark.skipif(sys.version_info < (3, 11), reason="tomllib")
+def test_cc_switch_override_and_precedence(env, monkeypatch):
+    write_codex("https://one.example/v1", OPENAI_KEY)
+    configure(use_cc_switch=True)
+    args = SimpleNamespace(provider="openai", base_url="https://other.example", allow_custom_base_url=True)
+    with pytest.raises(media.MediaError, match="CC Switch"):
+        media.api_base(args, media_config.credentials("openai"))
+    configure(use_cc_switch=True, OPENAI_API_KEY="own-key")
+    assert media_config.credentials("openai").base_url is None
+    assert media_config.key_source("openai") == "config"
+    monkeypatch.setenv("OPENAI_API_KEY", "env-key")
+    assert media_config.credentials("openai").key == "env-key"
+    assert media_config.credentials("openai").base_url is None
+
+
+def test_cc_switch_rejects_incomplete_or_insecure_profiles(env):
+    configure(use_cc_switch=True)
+    for base in ["http://one.example", "https://one.example?key=x", "https://a@one.example",
+                 "https://one.example:invalid", "https://one.example#fragment", ""]:
+        write_codex(base, OPENAI_KEY)
+        assert media_config.key_source("openai") is None
+    write_codex("https://one.example/v1", "")
+    assert media_config.key_source("openai") is None
+    (Path(os.environ["CODEX_HOME"]) / "config.toml").write_text("[invalid")
+    assert media_config.key_source("openai") is None
+
+
 def test_a_route_may_be_named_as_the_tools_print_it():
     for told in ("codex-cli", "local:codex-cli", "openai", "api:openai"):
         assert route_media.route_value(told) == told.split(":")[-1]

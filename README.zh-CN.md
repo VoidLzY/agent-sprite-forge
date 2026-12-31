@@ -202,6 +202,8 @@ python tools/install_skills.py --apply --host codex    # Grok 用 --host grok，
 
 **3. 做某些东西才需要**：视频要 [ffmpeg](https://ffmpeg.org/) 5.1 以上；HD-2D 战斗和横版卷轴要 [Blender](https://www.blender.org/download/) 4.2 以上（免费）。[所有需求](./docs/tools.md#requirements)（英文）
 
+**可选接入 CC Switch**（Python 3.11 及以上）。在 Windows 的 `%APPDATA%\agent-sprite-forge\config.json` 中设置 `"use_cc_switch": true`，Forge 就会读取 CC Switch 写入 Codex 当前供应商的 HTTPS 地址和令牌。环境变量或 Forge 配置中的 `OPENAI_API_KEY` 优先。生图和改图按供应商规则计费，供应商需要支持对应的 Images 接口。[配置说明](./skills/generate2dmedia/references/route-media.md#cc-switch-for-openai-compatible-images)
+
 ## 能做什么
 
 <table>

@@ -44,6 +44,8 @@ Success prints one ASCII JSON line and exits 0: `{"status":"ok","route":"api:ope
 
 ## Keys
 
+When the Forge user config sets `"use_cc_switch": true`, the OpenAI image route can also use the active CC Switch Codex provider (Python 3.11+). Explicit OpenAI keys take priority. Check `route_media.py resolve --kind image` and report “OpenAI API via CC Switch” when that label appears. This uses the configured provider's billing. Never copy the token. See [route-media.md](references/route-media.md).
+
 Each provider reads only its own key: `OPENAI_API_KEY`, `GOOGLE_API_KEY` or `GEMINI_API_KEY` (`GOOGLE_API_KEY` wins), `XAI_API_KEY`, `ARK_API_KEY` (BytePlus ModelArk) and `FAL_KEY` (fal.ai), from the environment or from the user config file, never from a project: `%APPDATA%\agent-sprite-forge\config.json` on Windows, `~/.config/agent-sprite-forge/config.json` elsewhere (`$XDG_CONFIG_HOME` when set), as `{"OPENAI_API_KEY": "...", "FAL_KEY": "..."}` with optional `"models"` and `"providers": {"order": [...]}`. Never print, log, commit or paste a key, and never put one in a prompt. A Codex, Antigravity or Grok sign-in is never an API key. The Antigravity agent's model is `FORGE_AGY_MODEL` or `"models": {"antigravity-cli": "<id>"}` (unset: agy's own default).
 
 ## Spend and the ledger
